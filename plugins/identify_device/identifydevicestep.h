@@ -16,7 +16,8 @@ class IdentifyDeviceStep final : public ParaFlow::WorkflowStep
 
 public:
     explicit IdentifyDeviceStep(
-        ParaFlow::DeviceIdentificationService *service);
+        ParaFlow::DeviceIdentificationService *service,
+        ParaFlow::WorkflowMode mode);
 
 public slots:
     void start(const QJsonObject &parameters) override;
@@ -37,6 +38,7 @@ private:
     void finishFailure(const QString &message, bool cancelService);
 
     QPointer<ParaFlow::DeviceIdentificationService> m_service;
+    ParaFlow::WorkflowMode m_mode;
     QTimer *m_timeout = nullptr;
     QString m_requestId;
     QString m_identifierType;

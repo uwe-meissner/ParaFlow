@@ -17,9 +17,16 @@ class DeviceIdentificationService;
 inline constexpr char DeviceIdentificationServiceId[] =
     "device-identification";
 
+enum class WorkflowMode
+{
+    Production,
+    Test
+};
+
 struct WorkflowStepContext
 {
     DeviceIdentificationService *deviceIdentificationService = nullptr;
+    WorkflowMode mode = WorkflowMode::Production;
 
     bool hasService(const QString &serviceId) const
     {

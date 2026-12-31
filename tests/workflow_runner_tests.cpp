@@ -26,6 +26,8 @@ public:
     }
 
     bool returnMismatchedIdentifier = false;
+    int lastPhaseId = 440;
+    int lastPhaseStatus = 1;
 
 public slots:
     void identify(const QString &requestId,
@@ -41,7 +43,11 @@ public slots:
                                        {QStringLiteral("identifier"),
                                         resultIdentifier},
                                        {QStringLiteral("productCode"),
-                                        QStringLiteral("TEST-PRODUCT")}});
+                                        QStringLiteral("TEST-PRODUCT")},
+                                       {QStringLiteral("lastPhaseId"),
+                                        lastPhaseId},
+                                       {QStringLiteral("lastPhaseStatus"),
+                                        lastPhaseStatus}});
     }
 
     void cancel(const QString &) override
@@ -68,6 +74,24 @@ private:
         if (!ParaFlow::WorkflowDefinition::parse(json, result, error))
             qFatal("%s", qPrintable(error));
         return result;
+    }
+
+    ParaFlow::WorkflowDefinition identifyWorkflow() const
+    {
+        return definition(R"({
+            "version": 1,
+            "id": "identify-device-phase-rule",
+            "steps": [
+                {
+                    "id": "identify",
+                    "plugin": "org.paraflow.s2-label1.identify-device",
+                    "parameters": {
+                        "identifierType": "PSN",
+                        "identifier": "TEST-123"
+                    }
+                }
+            ]
+        })");
     }
 
 private slots:
@@ -226,6 +250,52 @@ private slots:
         QVERIFY2(runner.start(workflow, error), qPrintable(error));
         QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
         QVERIFY(!succeeded);
+    }
+
+    void identifyDeviceAppliesLegacyPhaseRules_data()
+    {
+        QTest::addColumn<bool>("testMode");
+        QTest::addColumn<int>("lastPhaseId");
+        QTest::addColumn<int>("lastPhaseStatus");
+        QTest::addColumn<bool>("expectedSuccess");
+
+        QTest::newRow("final-ui-failure-production")
+            << false << 440 << 0 << false;
+        QTest::newRow("final-ui-failure-test")
+            << true << 440 << 0 << true;
+        QTest::newRow("missing-phase-test")
+            << true << -1 << -1 << false;
+        QTest::newRow("other-phase-failure-production")
+            << false << 300 << 0 << true;
+    }
+
+    void identifyDeviceAppliesLegacyPhaseRules()
+    {
+        QFETCH(bool, testMode);
+        QFETCH(int, lastPhaseId);
+        QFETCH(int, lastPhaseStatus);
+        QFETCH(bool, expectedSuccess);
+
+        auto plugins = makeRegistry();
+        FakeDeviceIdentificationService service;
+        service.lastPhaseId = lastPhaseId;
+        service.lastPhaseStatus = lastPhaseStatus;
+        const auto mode = testMode ? ParaFlow::WorkflowMode::Test
+                                   : ParaFlow::WorkflowMode::Production;
+        ParaFlow::WorkflowRunner runner(
+            plugins, ParaFlow::WorkflowStepContext{&service, mode});
+        bool finished = false;
+        bool succeeded = false;
+        connect(&runner, &ParaFlow::WorkflowRunner::finished, this,
+                [&finished, &succeeded](bool success, const QString &) {
+                    finished = true;
+                    succeeded = success;
+                });
+
+        QString error;
+        QVERIFY2(runner.start(identifyWorkflow(), error), qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
+        QCOMPARE(succeeded, expectedSuccess);
     }
 
     void identifyDeviceRequiresItsService()

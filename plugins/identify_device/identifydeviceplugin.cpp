@@ -8,5 +8,6 @@
 ParaFlow::WorkflowStep *IdentifyDevicePlugin::createStep(
     const ParaFlow::WorkflowStepContext &context)
 {
-    return new IdentifyDeviceStep(context.deviceIdentificationService);
+    return new IdentifyDeviceStep(context.deviceIdentificationService,
+                                  context.mode);
 }

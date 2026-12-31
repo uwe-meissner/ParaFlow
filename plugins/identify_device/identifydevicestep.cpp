@@ -7,9 +7,19 @@
 #include <QTimer>
 #include <QUuid>
 
+namespace {
+
+constexpr int FinalUiPhaseId = 440;
+constexpr int LastPhasePassed = 1;
+constexpr int MissingPhaseId = -1;
+
+} // namespace
+
 IdentifyDeviceStep::IdentifyDeviceStep(
-    ParaFlow::DeviceIdentificationService *service)
+    ParaFlow::DeviceIdentificationService *service,
+    ParaFlow::WorkflowMode mode)
     : m_service(service),
+      m_mode(mode),
       m_timeout(new QTimer(this))
 {
     m_timeout->setSingleShot(true);
@@ -91,6 +101,32 @@ void IdentifyDeviceStep::onIdentified(const QString &requestId,
         finishFailure(
             QStringLiteral("Identification service returned data for a different identifier."),
             false);
+        return;
+    }
+
+    const QJsonValue lastPhaseIdValue =
+        deviceData.value(QStringLiteral("lastPhaseId"));
+    const QJsonValue lastPhaseStatusValue =
+        deviceData.value(QStringLiteral("lastPhaseStatus"));
+    if (!lastPhaseIdValue.isDouble() || !lastPhaseStatusValue.isDouble()) {
+        finishFailure(
+            QStringLiteral("Identification service returned incomplete phase status."),
+            false);
+        return;
+    }
+
+    const int lastPhaseId = lastPhaseIdValue.toInt(MissingPhaseId);
+    const int lastPhaseStatus = lastPhaseStatusValue.toInt(MissingPhaseId);
+    if (lastPhaseId == MissingPhaseId) {
+        finishFailure(QStringLiteral("Device has no recorded previous phase."),
+                      false);
+        return;
+    }
+    if (lastPhaseId == FinalUiPhaseId
+        && m_mode != ParaFlow::WorkflowMode::Test
+        && lastPhaseStatus != LastPhasePassed) {
+        finishFailure(QStringLiteral("Device did not pass the Final-UI phase."),
+                      false);
         return;
     }
 

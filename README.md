@@ -20,7 +20,7 @@ ctest --preset windows-mingw-debug
 ```
 
 Use the MinGW compiler shipped with the matching Qt kit. The legacy application
-is being migrated in vertical slices; The first device-identification slice uses a local SQLite training database with
+is being migrated in vertical slices. The first device-identification slice uses a local SQLite training database with
 synthetic records. The legacy MESAPI is intentionally not used. Production MES
 connectivity, station policies, variant testing, and reprint/rework behavior are
 not part of this training adapter.
@@ -43,7 +43,13 @@ and may publish a JSON output object through the runner. The device-identificati
 service is asynchronous and cancelable. The training database is created under
 Qt's `AppLocalDataLocation` and seeded on first run. To exercise the identification
 plugin, select `training-identify-workflow.json`; synthetic identifiers include
-`TRAINING-PSN-001` and `TRAINING-PUBLIC-001`.
+`TRAINING-PSN-001` and `TRAINING-PUBLIC-001`. Seed records also cover a failed
+Final-UI phase (`TRAINING-PSN-002`), unknown phase history
+(`TRAINING-PSN-003`), and a failed non-Final-UI phase (`TRAINING-PSN-004`).
+Production mode rejects failed Final-UI status and missing phase history; test
+mode permits the failed Final-UI status but still requires phase history.
+Version-1 training databases are migrated transactionally to schema version 2,
+with existing device rows retained.
 
 ## Licensing
 

@@ -18,7 +18,7 @@
 namespace ParaFlow {
 namespace {
 
-constexpr int CurrentSchemaVersion = 1;
+constexpr int CurrentSchemaVersion = 2;
 
 QString newConnectionName()
 {
@@ -42,20 +42,25 @@ bool addDevice(QSqlDatabase &database,
                const QString &typeDesignator,
                const QString &mainEsnType,
                const QString &mainEsn,
+               int lastPhaseId,
+               int lastPhaseStatus,
                const QList<QPair<QString, QString>> &identifiers,
                QString &error)
 {
     QSqlQuery deviceQuery(database);
     deviceQuery.prepare(QStringLiteral(
         "INSERT INTO devices (product_code, production_order_number, "
-        "material_description, type_designator, main_esn_type, main_esn) "
-        "VALUES (?, ?, ?, ?, ?, ?)"));
+        "material_description, type_designator, main_esn_type, main_esn, "
+        "last_phase_id, last_phase_status) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
     deviceQuery.addBindValue(productCode);
     deviceQuery.addBindValue(productionOrderNumber);
     deviceQuery.addBindValue(materialDescription);
     deviceQuery.addBindValue(typeDesignator);
     deviceQuery.addBindValue(mainEsnType);
     deviceQuery.addBindValue(mainEsn);
+    deviceQuery.addBindValue(lastPhaseId);
+    deviceQuery.addBindValue(lastPhaseStatus);
     if (!deviceQuery.exec()) {
         error = deviceQuery.lastError().text();
         return false;
@@ -78,6 +83,120 @@ bool addDevice(QSqlDatabase &database,
     return true;
 }
 
+bool addSyntheticDevice(QSqlDatabase &database,
+                       const QString &suffix,
+                       int orderNumber,
+                       int lastPhaseId,
+                       int lastPhaseStatus,
+                       bool addAliases,
+                       QString &error)
+{
+    const QString number = QString::number(orderNumber).rightJustified(3, '0');
+    const QString esn = QStringLiteral("TRAINING-ESN-%1").arg(number);
+    QList<QPair<QString, QString>> identifiers{
+        {QStringLiteral("PSN"),
+         QStringLiteral("TRAINING-PSN-%1").arg(number)}
+    };
+    if (addAliases) {
+        identifiers.append({QStringLiteral("PUBLIC_ID"),
+                            QStringLiteral("TRAINING-PUBLIC-%1").arg(number)});
+        identifiers.append({QStringLiteral("ESN"), esn});
+    }
+
+    return addDevice(
+        database,
+        QStringLiteral("PF-TRAINING-%1").arg(suffix),
+        QStringLiteral("TRAINING-ORDER-%1").arg(number),
+        QStringLiteral("Synthetic training unit %1").arg(suffix),
+        QStringLiteral("PF-TRAIN-%1").arg(suffix),
+        QStringLiteral("TRAINING_ESN"),
+        esn,
+        lastPhaseId,
+        lastPhaseStatus,
+        identifiers,
+        error);
+}
+
+bool createVersionZeroSchema(QSqlDatabase &database, QString &error)
+{
+    if (!execute(
+            database,
+            QStringLiteral(
+                "CREATE TABLE devices ("
+                "device_id INTEGER PRIMARY KEY, "
+                "product_code TEXT NOT NULL, "
+                "production_order_number TEXT NOT NULL, "
+                "material_description TEXT NOT NULL, "
+                "type_designator TEXT NOT NULL, "
+                "main_esn_type TEXT NOT NULL, "
+                "main_esn TEXT NOT NULL, "
+                "last_phase_id INTEGER NOT NULL, "
+                "last_phase_status INTEGER NOT NULL)"),
+            error)) {
+        return false;
+    }
+    if (!execute(
+            database,
+            QStringLiteral(
+                "CREATE TABLE device_identifiers ("
+                "identifier_type TEXT NOT NULL, "
+                "identifier TEXT NOT NULL, "
+                "device_id INTEGER NOT NULL "
+                "REFERENCES devices(device_id) ON DELETE CASCADE, "
+                "PRIMARY KEY (identifier_type, identifier))"),
+            error)) {
+        return false;
+    }
+
+    return addSyntheticDevice(database, QStringLiteral("A"), 1, 440, 1, true,
+                              error)
+        && addSyntheticDevice(database, QStringLiteral("B"), 2, 440, 0, true,
+                              error)
+        && addSyntheticDevice(database, QStringLiteral("C"), 3, -1, -1, false,
+                              error)
+        && addSyntheticDevice(database, QStringLiteral("D"), 4, 300, 0, false,
+                              error);
+}
+
+bool migrateVersionOneSchema(QSqlDatabase &database, QString &error)
+{
+    if (!execute(database,
+                 QStringLiteral(
+                     "ALTER TABLE devices ADD COLUMN last_phase_id "
+                     "INTEGER NOT NULL DEFAULT -1"),
+                 error)) {
+        return false;
+    }
+    if (!execute(database,
+                 QStringLiteral(
+                     "ALTER TABLE devices ADD COLUMN last_phase_status "
+                     "INTEGER NOT NULL DEFAULT -1"),
+                 error)) {
+        return false;
+    }
+    if (!execute(
+            database,
+            QStringLiteral(
+                "UPDATE devices SET last_phase_id = 440, last_phase_status = 1 "
+                "WHERE product_code = 'PF-TRAINING-A'"),
+            error)) {
+        return false;
+    }
+    if (!execute(
+            database,
+            QStringLiteral(
+                "UPDATE devices SET last_phase_id = 440, last_phase_status = 0 "
+                "WHERE product_code = 'PF-TRAINING-B'"),
+            error)) {
+        return false;
+    }
+
+    return addSyntheticDevice(database, QStringLiteral("C"), 3, -1, -1, false,
+                              error)
+        && addSyntheticDevice(database, QStringLiteral("D"), 4, 300, 0, false,
+                              error);
+}
+
 bool findDevice(const QString &databasePath,
                 const QString &identifierType,
                 const QString &identifier,
@@ -97,7 +216,7 @@ bool findDevice(const QString &databasePath,
             query.prepare(QStringLiteral(
                 "SELECT d.product_code, d.production_order_number, "
                 "d.material_description, d.type_designator, d.main_esn_type, "
-                "d.main_esn "
+                "d.main_esn, d.last_phase_id, d.last_phase_status "
                 "FROM device_identifiers i "
                 "JOIN devices d ON d.device_id = i.device_id "
                 "WHERE i.identifier_type = ? AND i.identifier = ?"));
@@ -116,7 +235,9 @@ bool findDevice(const QString &databasePath,
                      query.value(2).toString()},
                     {QStringLiteral("typeDesignator"), query.value(3).toString()},
                     {QStringLiteral("mainEsnType"), query.value(4).toString()},
-                    {QStringLiteral("mainEsn"), query.value(5).toString()}
+                    {QStringLiteral("mainEsn"), query.value(5).toString()},
+                    {QStringLiteral("lastPhaseId"), query.value(6).toInt()},
+                    {QStringLiteral("lastPhaseStatus"), query.value(7).toInt()}
                 };
                 found = true;
             }
@@ -191,74 +312,23 @@ bool SqliteDeviceIdentificationService::initializeDatabase(
                 } else if (!database.transaction()) {
                     error = database.lastError().text();
                 } else {
-                    bool migrationOk = execute(
-                        database,
-                        QStringLiteral(
-                            "CREATE TABLE devices ("
-                            "device_id INTEGER PRIMARY KEY, "
-                            "product_code TEXT NOT NULL, "
-                            "production_order_number TEXT NOT NULL, "
-                            "material_description TEXT NOT NULL, "
-                            "type_designator TEXT NOT NULL, "
-                            "main_esn_type TEXT NOT NULL, "
-                            "main_esn TEXT NOT NULL)"),
-                        error);
+                    bool migrationOk = false;
+                    if (schemaVersion == 0)
+                        migrationOk = createVersionZeroSchema(database, error);
+                    else if (schemaVersion == 1)
+                        migrationOk = migrateVersionOneSchema(database, error);
                     if (migrationOk) {
                         migrationOk = execute(
                             database,
-                            QStringLiteral(
-                                "CREATE TABLE device_identifiers ("
-                                "identifier_type TEXT NOT NULL, "
-                                "identifier TEXT NOT NULL, "
-                                "device_id INTEGER NOT NULL "
-                                "REFERENCES devices(device_id) ON DELETE CASCADE, "
-                                "PRIMARY KEY (identifier_type, identifier))"),
-                            error);
-                    }
-                    if (migrationOk) {
-                        migrationOk = addDevice(
-                            database,
-                            QStringLiteral("PF-TRAINING-A"),
-                            QStringLiteral("TRAINING-ORDER-001"),
-                            QStringLiteral("Synthetic training unit A"),
-                            QStringLiteral("PF-TRAIN-A"),
-                            QStringLiteral("TRAINING_ESN"),
-                            QStringLiteral("TRAINING-ESN-001"),
-                            {{QStringLiteral("PSN"),
-                              QStringLiteral("TRAINING-PSN-001")},
-                             {QStringLiteral("PUBLIC_ID"),
-                              QStringLiteral("TRAINING-PUBLIC-001")},
-                             {QStringLiteral("ESN"),
-                              QStringLiteral("TRAINING-ESN-001")}},
-                            error);
-                    }
-                    if (migrationOk) {
-                        migrationOk = addDevice(
-                            database,
-                            QStringLiteral("PF-TRAINING-B"),
-                            QStringLiteral("TRAINING-ORDER-002"),
-                            QStringLiteral("Synthetic training unit B"),
-                            QStringLiteral("PF-TRAIN-B"),
-                            QStringLiteral("TRAINING_ESN"),
-                            QStringLiteral("TRAINING-ESN-002"),
-                            {{QStringLiteral("PSN"),
-                              QStringLiteral("TRAINING-PSN-002")},
-                             {QStringLiteral("PUBLIC_ID"),
-                              QStringLiteral("TRAINING-PUBLIC-002")},
-                             {QStringLiteral("ESN"),
-                              QStringLiteral("TRAINING-ESN-002")}},
-                            error);
-                    }
-                    if (migrationOk) {
-                        migrationOk = execute(
-                            database,
-                            QStringLiteral("PRAGMA user_version = 1"),
+                            QStringLiteral("PRAGMA user_version = 2"),
                             error);
                     }
                     if (migrationOk) {
                         initialized = database.commit();
-                        if (!initialized)
+                        if (!initialized) {
                             error = database.lastError().text();
+                            database.rollback();
+                        }
                     } else {
                         database.rollback();
                     }
