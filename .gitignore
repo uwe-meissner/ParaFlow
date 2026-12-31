@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 ParaFlow contributors
+# SPDX-License-Identifier: Apache-2.0
+
+/build/
+/out/
+/.venv/
+/.qt/
+/CMakeUserPresets.json
+*.user
+*.user.*
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+*.manifest
+*.log

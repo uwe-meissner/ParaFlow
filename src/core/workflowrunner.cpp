@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2026 ParaFlow contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#include "workflowrunner.h"
+
+#include "pluginregistry.h"
+
+#include <QMetaObject>
+#include <QThread>
+#include <QtAlgorithms>
+
+namespace ParaFlow {
+namespace {
+
+const QString CompleteDestination = QStringLiteral("complete");
+const QString FailedDestination = QStringLiteral("failed");
+
+} // namespace
+
+class WorkflowWorker final : public QObject
+{
+    Q_OBJECT
+
+public:
+    void configure(WorkflowDefinition definition,
+                   QHash<QString, WorkflowStep *> steps)
+    {
+        m_definition = std::move(definition);
+        m_steps = std::move(steps);
+    }
+
+public slots:
+    void begin()
+    {
+        for (auto it = m_steps.cbegin(); it != m_steps.cend(); ++it) {
+            WorkflowStep *step = it.value();
+            step->setParent(this);
+            connect(step, &WorkflowStep::progress, this,
+                    [this, id = it.key()](const QString &message) {
+                        emit stepProgress(id, message);
+                    });
+            connect(step, &WorkflowStep::completed, this,
+                    [this, id = it.key()](bool success, const QString &message) {
+                        onStepCompleted(id, success, message);
+                    }, Qt::QueuedConnection);
+        }
+        m_currentStepId = m_definition.firstStepId;
+        startCurrentStep();
+    }
+
+    void cancel()
+    {
+        if (m_finished || m_cancelRequested)
+            return;
+
+        m_cancelRequested = true;
+        if (m_activeStep) {
+            m_activeStep->cancel();
+        } else {
+            finish(false, QStringLiteral("Workflow cancelled."));
+        }
+    }
+
+signals:
+    void stepStarted(const QString &stepId);
+    void stepProgress(const QString &stepId, const QString &message);
+    void finished(bool success, const QString &message);
+
+private:
+    const WorkflowStepDefinition *definitionFor(const QString &id) const
+    {
+        for (const WorkflowStepDefinition &step : m_definition.steps) {
+            if (step.id == id)
+                return &step;
+        }
+        return nullptr;
+    }
+
+    void startCurrentStep()
+    {
+        if (m_cancelRequested) {
+            finish(false, QStringLiteral("Workflow cancelled."));
+            return;
+        }
+
+        if (m_currentStepId == CompleteDestination) {
+            finish(true, QStringLiteral("Workflow completed."));
+            return;
+        }
+        if (m_currentStepId == FailedDestination) {
+            finish(false, QStringLiteral("Workflow failed."));
+            return;
+        }
+
+        const WorkflowStepDefinition *definition = definitionFor(m_currentStepId);
+        m_activeStep = m_steps.value(m_currentStepId, nullptr);
+        if (!definition || !m_activeStep) {
+            finish(false, QStringLiteral("Workflow references an unknown step '%1'.")
+                              .arg(m_currentStepId));
+            return;
+        }
+
+        emit stepStarted(m_currentStepId);
+        m_activeStep->start(definition->parameters);
+    }
+
+    void onStepCompleted(const QString &stepId, bool success, const QString &message)
+    {
+        if (m_finished || stepId != m_currentStepId)
+            return;
+
+        m_activeStep = nullptr;
+        if (m_cancelRequested) {
+            finish(false, message.isEmpty()
+                              ? QStringLiteral("Workflow cancelled.")
+                              : message);
+            return;
+        }
+
+        const WorkflowStepDefinition *definition = definitionFor(stepId);
+        if (!definition) {
+            finish(false, QStringLiteral("Missing definition for step '%1'.")
+                              .arg(stepId));
+            return;
+        }
+
+        m_currentStepId = success ? definition->onSuccess : definition->onFailure;
+        startCurrentStep();
+    }
+
+    void finish(bool success, const QString &message)
+    {
+        if (m_finished)
+            return;
+        m_finished = true;
+        emit finished(success, message);
+    }
+
+    WorkflowDefinition m_definition;
+    QHash<QString, WorkflowStep *> m_steps;
+    QString m_currentStepId;
+    WorkflowStep *m_activeStep = nullptr;
+    bool m_cancelRequested = false;
+    bool m_finished = false;
+};
+
+WorkflowRunner::WorkflowRunner(PluginRegistry &plugins, QObject *parent)
+    : QObject(parent),
+      m_plugins(plugins),
+      m_worker(new WorkflowWorker)
+{
+    connect(m_worker, &WorkflowWorker::stepStarted,
+            this, &WorkflowRunner::stepStarted, Qt::QueuedConnection);
+    connect(m_worker, &WorkflowWorker::stepProgress,
+            this, &WorkflowRunner::progress, Qt::QueuedConnection);
+    connect(m_worker, &WorkflowWorker::finished,
+            this, [this](bool success, const QString &message) {
+                m_finished = true;
+                m_thread.quit();
+                emit finished(success, message);
+            }, Qt::QueuedConnection);
+    connect(&m_thread, &QThread::started,
+            m_worker, &WorkflowWorker::begin);
+    connect(&m_thread, &QThread::finished,
+            m_worker, &QObject::deleteLater);
+}
+
+WorkflowRunner::~WorkflowRunner()
+{
+    if (!m_started) {
+        delete m_worker;
+        return;
+    }
+
+    if (m_thread.isRunning()) {
+        if (!m_finished) {
+            QMetaObject::invokeMethod(m_worker, &WorkflowWorker::cancel,
+                                      Qt::BlockingQueuedConnection);
+        }
+        m_thread.quit();
+        m_thread.wait();
+    }
+}
+
+bool WorkflowRunner::start(const WorkflowDefinition &definition, QString &error)
+{
+    if (m_started) {
+        error = QStringLiteral("Workflow runner can only be started once.");
+        return false;
+    }
+    if (QThread::currentThread() != thread()) {
+        error = QStringLiteral("Workflow must be started on its controller thread.");
+        return false;
+    }
+    if (!m_plugins.load(error))
+        return false;
+
+    QHash<QString, WorkflowStep *> steps;
+    QList<WorkflowStep *> createdSteps;
+    for (const WorkflowStepDefinition &definitionStep : definition.steps) {
+        WorkflowStep *step = m_plugins.createStep(definitionStep.pluginId, error);
+        if (!step) {
+            qDeleteAll(createdSteps);
+            return false;
+        }
+        steps.insert(definitionStep.id, step);
+        createdSteps.append(step);
+    }
+
+    m_worker->configure(definition, std::move(steps));
+
+    for (WorkflowStep *step : createdSteps)
+        step->moveToThread(&m_thread);
+    m_worker->moveToThread(&m_thread);
+
+    m_started = true;
+    m_thread.start();
+    error.clear();
+    return true;
+}
+
+void WorkflowRunner::cancel()
+{
+    if (!m_started || !m_thread.isRunning())
+        return;
+    QMetaObject::invokeMethod(m_worker, &WorkflowWorker::cancel,
+                              Qt::QueuedConnection);
+}
+
+} // namespace ParaFlow
+
+#include "workflowrunner.moc"

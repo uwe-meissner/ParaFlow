@@ -1,0 +1,25 @@
+{
+  "license": "Apache-2.0",
+  "version": 1,
+  "id": "demo",
+  "steps": [
+    {
+      "id": "welcome",
+      "plugin": "org.paraflow.example.delay",
+      "parameters": {
+        "delayMs": 300,
+        "message": "Workflow started"
+      }
+    },
+    {
+      "id": "finish",
+      "plugin": "org.paraflow.example.delay",
+      "parameters": {
+        "delayMs": 300,
+        "message": "Workflow completed"
+      },
+      "onSuccess": "complete",
+      "onFailure": "failed"
+    }
+  ]
+}
