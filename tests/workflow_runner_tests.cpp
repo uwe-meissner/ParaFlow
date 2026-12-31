@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "pluginregistry.h"
+#include "adapters/trainingdatabase/sqlitedeviceidentificationservice.h"
 #include "deviceidentificationservice.h"
 #include "workflowdefinition.h"
 #include "workflowrunner.h"
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <algorithm>
@@ -248,6 +250,57 @@ private slots:
         QString error;
         QVERIFY(!runner.start(workflow, error));
         QVERIFY(error.contains(QStringLiteral("device-identification")));
+    }
+
+    void identifyDeviceRunsAgainstTrainingDatabase()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString databasePath =
+            directory.filePath(QStringLiteral("training.sqlite"));
+        QString error;
+        QVERIFY2(ParaFlow::SqliteDeviceIdentificationService::initializeDatabase(
+                     databasePath, error),
+                 qPrintable(error));
+
+        auto plugins = makeRegistry();
+        ParaFlow::SqliteDeviceIdentificationService service(databasePath);
+        ParaFlow::WorkflowRunner runner(
+            plugins, ParaFlow::WorkflowStepContext{&service});
+        const auto workflow = definition(R"({
+            "version": 1,
+            "id": "training-identify-device",
+            "steps": [
+                {
+                    "id": "identify",
+                    "plugin": "org.paraflow.s2-label1.identify-device",
+                    "parameters": {
+                        "identifierType": "PSN",
+                        "identifier": "TRAINING-PSN-001"
+                    }
+                }
+            ]
+        })");
+
+        bool finished = false;
+        bool succeeded = false;
+        QJsonObject output;
+        connect(&runner, &ParaFlow::WorkflowRunner::stepOutput, this,
+                [&output](const QString &, const QJsonObject &data) {
+                    output = data;
+                });
+        connect(&runner, &ParaFlow::WorkflowRunner::finished, this,
+                [&finished, &succeeded](bool success, const QString &) {
+                    finished = true;
+                    succeeded = success;
+                });
+        QVERIFY2(runner.start(workflow, error), qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
+        QVERIFY(succeeded);
+        QCOMPARE(output.value(QStringLiteral("identifier")).toString(),
+                 QStringLiteral("TRAINING-PSN-001"));
+        QCOMPARE(output.value(QStringLiteral("productCode")).toString(),
+                 QStringLiteral("PF-TRAINING-A"));
     }
 };
 

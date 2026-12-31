@@ -9,7 +9,8 @@ validation, an asynchronous step-plugin contract, and a sample plugin.
 
 ## Build
 
-Install Qt 6.10 (including Qt Base and Qt Tools) and CMake 3.24 or newer.
+Install Qt 6.10 (including Qt Base, Qt SQL with the SQLite driver, and Qt Tools)
+and CMake 3.24 or newer.
 Set `QT_ROOT`, `MINGW_ROOT`, and `NINJA_EXE`, then use the Windows preset:
 
 ```powershell
@@ -19,10 +20,10 @@ ctest --preset windows-mingw-debug
 ```
 
 Use the MinGW compiler shipped with the matching Qt kit. The legacy application
-is being migrated in vertical slices; The first production-oriented plugin slice is the `s2_label1` device-identification
-step. It uses an injected asynchronous service contract; the legacy MES and
-offline adapters, station policies, variant testing, and reprint/rework behavior
-are still to be migrated.
+is being migrated in vertical slices; The first device-identification slice uses a local SQLite training database with
+synthetic records. The legacy MESAPI is intentionally not used. Production MES
+connectivity, station policies, variant testing, and reprint/rework behavior are
+not part of this training adapter.
 
 ## Workflow format
 
@@ -39,8 +40,10 @@ their stable id, display name, version, API version, and required services in
 Qt plugin metadata. The registry validates this metadata and exposes descriptors
 for UI/catalog use. Steps receive a typed execution context, run asynchronously,
 and may publish a JSON output object through the runner. The device-identification
-service is asynchronous and cancelable; its production MES implementation will
-be migrated separately from the step.
+service is asynchronous and cancelable. The training database is created under
+Qt's `AppLocalDataLocation` and seeded on first run. To exercise the identification
+plugin, select `training-identify-workflow.json`; synthetic identifiers include
+`TRAINING-PSN-001` and `TRAINING-PUBLIC-001`.
 
 ## Licensing
 

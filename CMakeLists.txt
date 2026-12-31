@@ -13,7 +13,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.10 REQUIRED COMPONENTS Core Widgets)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Core Widgets Sql)
 qt_standard_project_setup()
 
 add_library(paraflow_core SHARED
@@ -31,12 +31,19 @@ target_compile_definitions(paraflow_core PRIVATE PARAFLOW_CORE_BUILD)
 target_link_libraries(paraflow_core PUBLIC Qt6::Core)
 target_include_directories(paraflow_core PUBLIC src/core)
 
+add_library(paraflow_training_adapter STATIC
+    src/adapters/trainingdatabase/sqlitedeviceidentificationservice.cpp
+    src/adapters/trainingdatabase/sqlitedeviceidentificationservice.h
+)
+target_link_libraries(paraflow_training_adapter PUBLIC paraflow_core Qt6::Sql)
+target_include_directories(paraflow_training_adapter PUBLIC src)
+
 add_executable(ParaFlow WIN32
     src/main.cpp
     src/ui/mainwindow.cpp
     src/ui/mainwindow.h
 )
-target_link_libraries(ParaFlow PRIVATE paraflow_core Qt6::Widgets)
+target_link_libraries(ParaFlow PRIVATE paraflow_core paraflow_training_adapter Qt6::Widgets)
 
 add_subdirectory(plugins/example)
 add_subdirectory(plugins/identify_device)
@@ -45,6 +52,11 @@ file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/examples")
 configure_file(
     "${CMAKE_SOURCE_DIR}/examples/demo-workflow.json"
     "${CMAKE_BINARY_DIR}/examples/demo-workflow.json"
+    COPYONLY
+)
+configure_file(
+    "${CMAKE_SOURCE_DIR}/examples/training-identify-workflow.json"
+    "${CMAKE_BINARY_DIR}/examples/training-identify-workflow.json"
     COPYONLY
 )
 
@@ -60,9 +72,20 @@ if(BUILD_TESTING)
     add_executable(workflow_runner_tests
         tests/workflow_runner_tests.cpp
     )
-    target_link_libraries(workflow_runner_tests PRIVATE paraflow_core Qt6::Test)
+    target_link_libraries(workflow_runner_tests
+        PRIVATE paraflow_core paraflow_training_adapter Qt6::Test
+    )
     add_dependencies(workflow_runner_tests paraflow_example_step)
     add_dependencies(workflow_runner_tests paraflow_identify_device_step)
     add_test(NAME workflow_runner_tests COMMAND workflow_runner_tests)
     set_tests_properties(workflow_runner_tests PROPERTIES TIMEOUT 20)
+
+    add_executable(training_database_tests
+        tests/training_database_tests.cpp
+    )
+    target_link_libraries(training_database_tests
+        PRIVATE paraflow_training_adapter Qt6::Test
+    )
+    add_test(NAME training_database_tests COMMAND training_database_tests)
+    set_tests_properties(training_database_tests PROPERTIES TIMEOUT 20)
 endif()

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "workflowstep.h"
+
 #include <QMainWindow>
 
 namespace ParaFlow {
@@ -20,6 +22,7 @@ class MainWindow final : public QMainWindow
 
 public:
     explicit MainWindow(ParaFlow::PluginRegistry &plugins,
+                        ParaFlow::WorkflowStepContext context,
                         QWidget *parent = nullptr);
 
 private slots:
@@ -27,6 +30,7 @@ private slots:
 
 private:
     ParaFlow::PluginRegistry &m_plugins;
+    ParaFlow::WorkflowStepContext m_context;
     ParaFlow::WorkflowRunner *m_runner = nullptr;
     QListWidget *m_steps = nullptr;
     QPushButton *m_startButton = nullptr;

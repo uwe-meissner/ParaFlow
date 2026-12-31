@@ -18,9 +18,14 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
-MainWindow::MainWindow(ParaFlow::PluginRegistry &plugins, QWidget *parent)
+#include <utility>
+
+MainWindow::MainWindow(ParaFlow::PluginRegistry &plugins,
+                       ParaFlow::WorkflowStepContext context,
+                       QWidget *parent)
     : QMainWindow(parent),
-      m_plugins(plugins)
+      m_plugins(plugins),
+      m_context(std::move(context))
 {
     setWindowTitle(QStringLiteral("ParaFlow"));
     resize(720, 480);
@@ -71,7 +76,7 @@ void MainWindow::startWorkflow()
     m_status->setText(QStringLiteral("Preparing workflow '%1'").arg(definition.id));
     m_startButton->setEnabled(false);
     m_cancelButton->setEnabled(true);
-    m_runner = new ParaFlow::WorkflowRunner(m_plugins, {}, this);
+    m_runner = new ParaFlow::WorkflowRunner(m_plugins, m_context, this);
 
     connect(m_runner, &ParaFlow::WorkflowRunner::stepStarted,
             this, [this](const QString &stepId) {
@@ -81,6 +86,16 @@ void MainWindow::startWorkflow()
     connect(m_runner, &ParaFlow::WorkflowRunner::progress,
             this, [this](const QString &stepId, const QString &message) {
                 m_status->setText(QStringLiteral("%1: %2").arg(stepId, message));
+            });
+    connect(m_runner, &ParaFlow::WorkflowRunner::stepOutput,
+            this, [this](const QString &stepId, const QJsonObject &output) {
+                const QString identifier =
+                    output.value(QStringLiteral("identifier")).toString();
+                const QString productCode =
+                    output.value(QStringLiteral("productCode")).toString();
+                m_steps->addItem(
+                    QStringLiteral("%1: %2 (%3)")
+                        .arg(stepId, identifier, productCode));
             });
     connect(m_runner, &ParaFlow::WorkflowRunner::finished,
             this, [this](bool success, const QString &message) {

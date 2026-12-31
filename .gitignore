@@ -7,6 +7,9 @@
 /.qt/
 /CMakeUserPresets.json
 *.user
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 *.user.*
 *.pdb
 *.ilk
