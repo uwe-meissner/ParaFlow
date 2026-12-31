@@ -32,6 +32,23 @@ headers). Each step references a stable
 plugin identifier, optional parameters, and success/failure destinations. Empty
 destinations advance to the next listed step, or end the run when no step follows.
 The reserved destinations `complete` and `failed` end the workflow.
+An optional `deviceCompatibility` object can bind a workflow to the output of
+one identification step:
+
+```json
+"deviceCompatibility": {
+  "identifyStep": "identify",
+  "typeDesignator": "PF-TRAIN-A",
+  "productCode": "PF-TRAINING-A"
+}
+```
+
+The type designator is required and the product code is optional. The runner
+checks these values after the identified step succeeds. A mismatch follows that
+step's failure path and remains a failed workflow, so later workflow actions
+cannot proceed as if the loaded sequence matched. This slice validates device
+compatibility metadata; legacy phase-specific sequence-file selection is not
+implemented yet.
 
 ## Step plugins
 

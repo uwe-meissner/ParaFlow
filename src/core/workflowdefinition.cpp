@@ -141,6 +141,43 @@ bool WorkflowDefinition::parse(const QByteArray &json,
         }
     }
 
+    const QJsonValue compatibilityValue =
+        root.value(QStringLiteral("deviceCompatibility"));
+    if (!compatibilityValue.isUndefined()) {
+        if (!compatibilityValue.isObject()) {
+            error = QStringLiteral("deviceCompatibility must be an object.");
+            return false;
+        }
+
+        const QJsonObject compatibility = compatibilityValue.toObject();
+        parsed.deviceCompatibility.identifyStepId =
+            requiredString(compatibility, QStringLiteral("identifyStep"));
+        parsed.deviceCompatibility.typeDesignator =
+            requiredString(compatibility, QStringLiteral("typeDesignator"));
+        const QJsonValue productCodeValue =
+            compatibility.value(QStringLiteral("productCode"));
+        if (parsed.deviceCompatibility.identifyStepId.isEmpty()
+            || !stepIds.contains(parsed.deviceCompatibility.identifyStepId)) {
+            error = QStringLiteral(
+                "deviceCompatibility.identifyStep must reference a workflow step.");
+            return false;
+        }
+        if (parsed.deviceCompatibility.typeDesignator.isEmpty()) {
+            error = QStringLiteral(
+                "deviceCompatibility.typeDesignator is required.");
+            return false;
+        }
+        if (!productCodeValue.isUndefined()
+            && (!productCodeValue.isString()
+                || productCodeValue.toString().trimmed().isEmpty())) {
+            error = QStringLiteral(
+                "deviceCompatibility.productCode must be a non-empty string when specified.");
+            return false;
+        }
+        parsed.deviceCompatibility.productCode =
+            productCodeValue.toString().trimmed();
+    }
+
     definition = std::move(parsed);
     error.clear();
     return true;

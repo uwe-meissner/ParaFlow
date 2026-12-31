@@ -26,6 +26,8 @@ public:
     }
 
     bool returnMismatchedIdentifier = false;
+    QString productCode = QStringLiteral("TEST-PRODUCT");
+    QString typeDesignator = QStringLiteral("TEST-TYPE");
     int lastPhaseId = 440;
     int lastPhaseStatus = 1;
 
@@ -43,7 +45,9 @@ public slots:
                                        {QStringLiteral("identifier"),
                                         resultIdentifier},
                                        {QStringLiteral("productCode"),
-                                        QStringLiteral("TEST-PRODUCT")},
+                                        productCode},
+                                       {QStringLiteral("typeDesignator"),
+                                        typeDesignator},
                                        {QStringLiteral("lastPhaseId"),
                                         lastPhaseId},
                                        {QStringLiteral("lastPhaseStatus"),
@@ -89,6 +93,36 @@ private:
                         "identifierType": "PSN",
                         "identifier": "TEST-123"
                     }
+                }
+            ]
+        })");
+    }
+
+    ParaFlow::WorkflowDefinition compatibleIdentifyWorkflow() const
+    {
+        return definition(R"({
+            "version": 1,
+            "id": "compatible-identify-device",
+            "deviceCompatibility": {
+                "identifyStep": "identify",
+                "typeDesignator": "TEST-TYPE",
+                "productCode": "TEST-PRODUCT"
+            },
+            "steps": [
+                {
+                    "id": "identify",
+                    "plugin": "org.paraflow.s2-label1.identify-device",
+                    "parameters": {
+                        "identifierType": "PSN",
+                        "identifier": "TEST-123"
+                    },
+                    "onSuccess": "complete",
+                    "onFailure": "cleanup"
+                },
+                {
+                    "id": "cleanup",
+                    "plugin": "org.paraflow.example.delay",
+                    "parameters": {"delayMs": 1}
                 }
             ]
         })");
@@ -298,6 +332,61 @@ private slots:
         QCOMPARE(succeeded, expectedSuccess);
     }
 
+    void workflowRejectsIncompatibleIdentifiedDevice_data()
+    {
+        QTest::addColumn<QString>("typeDesignator");
+        QTest::addColumn<QString>("productCode");
+        QTest::addColumn<bool>("expectedSuccess");
+
+        QTest::newRow("matches-sequence")
+            << QStringLiteral("TEST-TYPE") << QStringLiteral("TEST-PRODUCT")
+            << true;
+        QTest::newRow("type-does-not-match")
+            << QStringLiteral("OTHER-TYPE") << QStringLiteral("TEST-PRODUCT")
+            << false;
+        QTest::newRow("product-does-not-match")
+            << QStringLiteral("TEST-TYPE") << QStringLiteral("OTHER-PRODUCT")
+            << false;
+    }
+
+    void workflowRejectsIncompatibleIdentifiedDevice()
+    {
+        QFETCH(QString, typeDesignator);
+        QFETCH(QString, productCode);
+        QFETCH(bool, expectedSuccess);
+
+        auto plugins = makeRegistry();
+        FakeDeviceIdentificationService service;
+        service.typeDesignator = typeDesignator;
+        service.productCode = productCode;
+        ParaFlow::WorkflowRunner runner(
+            plugins, ParaFlow::WorkflowStepContext{&service});
+        bool finished = false;
+        bool succeeded = false;
+        bool cleanupStarted = false;
+        QString message;
+        connect(&runner, &ParaFlow::WorkflowRunner::finished, this,
+                [&finished, &succeeded, &message](bool success,
+                                                  const QString &resultMessage) {
+                    finished = true;
+                    succeeded = success;
+                    message = resultMessage;
+                });
+        connect(&runner, &ParaFlow::WorkflowRunner::stepStarted, this,
+                [&cleanupStarted](const QString &stepId) {
+                    cleanupStarted = stepId == QStringLiteral("cleanup");
+                });
+
+        QString error;
+        QVERIFY2(runner.start(compatibleIdentifyWorkflow(), error),
+                 qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
+        QCOMPARE(succeeded, expectedSuccess);
+        QCOMPARE(cleanupStarted, !expectedSuccess);
+        if (!expectedSuccess)
+            QVERIFY(message.contains(QStringLiteral("does not match")));
+    }
+
     void identifyDeviceRequiresItsService()
     {
         auto plugins = makeRegistry();
@@ -340,6 +429,11 @@ private slots:
         const auto workflow = definition(R"({
             "version": 1,
             "id": "training-identify-device",
+            "deviceCompatibility": {
+                "identifyStep": "identify",
+                "typeDesignator": "PF-TRAIN-A",
+                "productCode": "PF-TRAINING-A"
+            },
             "steps": [
                 {
                     "id": "identify",
@@ -371,6 +465,8 @@ private slots:
                  QStringLiteral("TRAINING-PSN-001"));
         QCOMPARE(output.value(QStringLiteral("productCode")).toString(),
                  QStringLiteral("PF-TRAINING-A"));
+        QCOMPARE(output.value(QStringLiteral("typeDesignator")).toString(),
+                 QStringLiteral("PF-TRAIN-A"));
     }
 };
 

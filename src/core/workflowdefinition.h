@@ -20,11 +20,19 @@ struct WorkflowStepDefinition
     QString onFailure;
 };
 
+struct WorkflowDeviceCompatibility
+{
+    QString identifyStepId;
+    QString typeDesignator;
+    QString productCode;
+};
+
 struct PARAFLOW_CORE_EXPORT WorkflowDefinition
 {
     QString id;
     QString firstStepId;
     QList<WorkflowStepDefinition> steps;
+    WorkflowDeviceCompatibility deviceCompatibility;
 
     static bool loadFile(const QString &filePath,
                          WorkflowDefinition &definition,

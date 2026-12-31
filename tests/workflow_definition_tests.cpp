@@ -65,6 +65,65 @@ private slots:
         QVERIFY(!WorkflowDefinition::parse(json, definition, error));
         QVERIFY(error.contains(QStringLiteral("destination")));
     }
+
+    void parsesDeviceCompatibility()
+    {
+        const QByteArray json = R"({
+            "version": 1,
+            "id": "compatible",
+            "deviceCompatibility": {
+                "identifyStep": "identify",
+                "typeDesignator": "PF-TRAIN-A",
+                "productCode": "PF-TRAINING-A"
+            },
+            "steps": [
+                {"id": "identify", "plugin": "test.identify"}
+            ]
+        })";
+
+        WorkflowDefinition definition;
+        QString error;
+        QVERIFY2(WorkflowDefinition::parse(json, definition, error),
+                 qPrintable(error));
+        QCOMPARE(definition.deviceCompatibility.identifyStepId,
+                 QStringLiteral("identify"));
+        QCOMPARE(definition.deviceCompatibility.typeDesignator,
+                 QStringLiteral("PF-TRAIN-A"));
+        QCOMPARE(definition.deviceCompatibility.productCode,
+                 QStringLiteral("PF-TRAINING-A"));
+    }
+
+    void rejectsInvalidDeviceCompatibility()
+    {
+        const QByteArray unknownStep = R"({
+            "version": 1,
+            "id": "invalid",
+            "deviceCompatibility": {
+                "identifyStep": "missing",
+                "typeDesignator": "PF-TRAIN-A"
+            },
+            "steps": [
+                {"id": "identify", "plugin": "test.identify"}
+            ]
+        })";
+        WorkflowDefinition definition;
+        QString error;
+        QVERIFY(!WorkflowDefinition::parse(unknownStep, definition, error));
+        QVERIFY(error.contains(QStringLiteral("identifyStep")));
+
+        const QByteArray missingType = R"({
+            "version": 1,
+            "id": "invalid",
+            "deviceCompatibility": {
+                "identifyStep": "identify"
+            },
+            "steps": [
+                {"id": "identify", "plugin": "test.identify"}
+            ]
+        })";
+        QVERIFY(!WorkflowDefinition::parse(missingType, definition, error));
+        QVERIFY(error.contains(QStringLiteral("typeDesignator")));
+    }
 };
 
 QTEST_MAIN(WorkflowDefinitionTests)

@@ -2,6 +2,11 @@
   "license": "Apache-2.0",
   "version": 1,
   "id": "training-identify-device",
+  "deviceCompatibility": {
+    "identifyStep": "identify",
+    "typeDesignator": "PF-TRAIN-A",
+    "productCode": "PF-TRAINING-A"
+  },
   "steps": [
     {
       "id": "identify",

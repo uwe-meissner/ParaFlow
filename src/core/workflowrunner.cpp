@@ -28,6 +28,8 @@ public:
     {
         m_definition = std::move(definition);
         m_steps = std::move(steps);
+        m_stepOutputs.clear();
+        m_fatalCompatibilityError.clear();
     }
 
 public slots:
@@ -42,6 +44,7 @@ public slots:
                     });
             connect(step, &WorkflowStep::outputAvailable, this,
                     [this, id = it.key()](const QJsonObject &output) {
+                        m_stepOutputs.insert(id, output);
                         emit stepOutput(id, output);
                     });
             connect(step, &WorkflowStep::completed, this,
@@ -82,6 +85,54 @@ private:
         return nullptr;
     }
 
+    bool validateDeviceCompatibility(const QString &stepId,
+                                     QString &error) const
+    {
+        const WorkflowDeviceCompatibility &compatibility =
+            m_definition.deviceCompatibility;
+        if (compatibility.identifyStepId != stepId)
+            return true;
+
+        const QJsonObject deviceData = m_stepOutputs.value(stepId);
+        const QJsonValue actualTypeValue =
+            deviceData.value(QStringLiteral("typeDesignator"));
+        if (!actualTypeValue.isString()) {
+            error = QStringLiteral(
+                "Device compatibility check received no typeDesignator from step '%1'.")
+                        .arg(stepId);
+            return false;
+        }
+
+        const QString actualTypeDesignator = actualTypeValue.toString();
+        if (actualTypeDesignator != compatibility.typeDesignator) {
+            error = QStringLiteral(
+                "Identified device type '%1' does not match workflow type '%2'.")
+                        .arg(actualTypeDesignator,
+                             compatibility.typeDesignator);
+            return false;
+        }
+
+        if (!compatibility.productCode.isEmpty()) {
+            const QJsonValue actualProductCodeValue =
+                deviceData.value(QStringLiteral("productCode"));
+            if (!actualProductCodeValue.isString()) {
+                error = QStringLiteral(
+                    "Device compatibility check received no productCode from step '%1'.")
+                            .arg(stepId);
+                return false;
+            }
+
+            const QString actualProductCode = actualProductCodeValue.toString();
+            if (actualProductCode != compatibility.productCode) {
+                error = QStringLiteral(
+                    "Identified product code '%1' does not match workflow product code '%2'.")
+                            .arg(actualProductCode, compatibility.productCode);
+                return false;
+            }
+        }
+        return true;
+    }
+
     void startCurrentStep()
     {
         if (m_cancelRequested) {
@@ -90,11 +141,16 @@ private:
         }
 
         if (m_currentStepId == CompleteDestination) {
-            finish(true, QStringLiteral("Workflow completed."));
+            if (m_fatalCompatibilityError.isEmpty())
+                finish(true, QStringLiteral("Workflow completed."));
+            else
+                finish(false, m_fatalCompatibilityError);
             return;
         }
         if (m_currentStepId == FailedDestination) {
-            finish(false, QStringLiteral("Workflow failed."));
+            finish(false, m_fatalCompatibilityError.isEmpty()
+                              ? QStringLiteral("Workflow failed.")
+                              : m_fatalCompatibilityError);
             return;
         }
 
@@ -130,6 +186,14 @@ private:
             return;
         }
 
+        if (success) {
+            QString compatibilityError;
+            if (!validateDeviceCompatibility(stepId, compatibilityError)) {
+                success = false;
+                m_fatalCompatibilityError = compatibilityError;
+            }
+        }
+
         m_currentStepId = success ? definition->onSuccess : definition->onFailure;
         startCurrentStep();
     }
@@ -144,7 +208,9 @@ private:
 
     WorkflowDefinition m_definition;
     QHash<QString, WorkflowStep *> m_steps;
+    QHash<QString, QJsonObject> m_stepOutputs;
     QString m_currentStepId;
+    QString m_fatalCompatibilityError;
     WorkflowStep *m_activeStep = nullptr;
     bool m_cancelRequested = false;
     bool m_finished = false;
