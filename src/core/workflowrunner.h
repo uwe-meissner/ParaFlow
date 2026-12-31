@@ -21,7 +21,9 @@ class PARAFLOW_CORE_EXPORT WorkflowRunner : public QObject
     Q_OBJECT
 
 public:
-    explicit WorkflowRunner(PluginRegistry &plugins, QObject *parent = nullptr);
+    explicit WorkflowRunner(PluginRegistry &plugins,
+                            WorkflowStepContext context = {},
+                            QObject *parent = nullptr);
     ~WorkflowRunner() override;
 
     bool start(const WorkflowDefinition &definition, QString &error);
@@ -32,10 +34,12 @@ public slots:
 signals:
     void stepStarted(const QString &stepId);
     void progress(const QString &stepId, const QString &message);
+    void stepOutput(const QString &stepId, const QJsonObject &output);
     void finished(bool success, const QString &message);
 
 private:
     PluginRegistry &m_plugins;
+    WorkflowStepContext m_context;
     QThread m_thread;
     WorkflowWorker *m_worker = nullptr;
     bool m_started = false;

@@ -5,7 +5,9 @@
 
 #include "delaystep.h"
 
-ParaFlow::WorkflowStep *ExamplePlugin::createStep()
+ParaFlow::WorkflowStep *ExamplePlugin::createStep(
+    const ParaFlow::WorkflowStepContext &context)
 {
+    Q_UNUSED(context);
     return new DelayStep;
 }

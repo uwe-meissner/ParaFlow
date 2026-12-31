@@ -71,7 +71,7 @@ void MainWindow::startWorkflow()
     m_status->setText(QStringLiteral("Preparing workflow '%1'").arg(definition.id));
     m_startButton->setEnabled(false);
     m_cancelButton->setEnabled(true);
-    m_runner = new ParaFlow::WorkflowRunner(m_plugins, this);
+    m_runner = new ParaFlow::WorkflowRunner(m_plugins, {}, this);
 
     connect(m_runner, &ParaFlow::WorkflowRunner::stepStarted,
             this, [this](const QString &stepId) {

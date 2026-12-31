@@ -3,6 +3,7 @@
 
 #include "pluginregistry.h"
 
+#include <QJsonArray>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -10,6 +11,7 @@
 #include <QThread>
 #include <QtAlgorithms>
 
+#include <algorithm>
 #include <utility>
 
 namespace ParaFlow {
@@ -36,6 +38,7 @@ bool PluginRegistry::load(QString &error)
         qDeleteAll(m_loaders);
         m_loaders.clear();
         m_factories.clear();
+        m_descriptors.clear();
         return false;
     };
 
@@ -72,24 +75,43 @@ bool PluginRegistry::load(QString &error)
         }
 
         auto *factory = qobject_cast<WorkflowStepPlugin *>(instance);
-        const QString id = loader->metaData()
-                               .value(QStringLiteral("MetaData"))
-                               .toObject()
-                               .value(QStringLiteral("id"))
-                               .toString()
-                               .trimmed();
-        if (!factory || id.isEmpty()) {
+        const QJsonObject metadata = loader->metaData()
+                                         .value(QStringLiteral("MetaData"))
+                                         .toObject();
+        WorkflowPluginDescriptor descriptor;
+        descriptor.id = metadata.value(QStringLiteral("id")).toString().trimmed();
+        descriptor.name = metadata.value(QStringLiteral("name")).toString().trimmed();
+        descriptor.version = metadata.value(QStringLiteral("version")).toString().trimmed();
+        const QJsonValue apiVersion = metadata.value(QStringLiteral("apiVersion"));
+        const QJsonValue servicesValue = metadata.value(QStringLiteral("services"));
+        bool servicesValid = servicesValue.isArray();
+        if (servicesValid) {
+            for (const QJsonValue &serviceValue : servicesValue.toArray()) {
+                const QString service = serviceValue.toString().trimmed();
+                if (!serviceValue.isString() || service.isEmpty()
+                    || descriptor.requiredServices.contains(service)) {
+                    servicesValid = false;
+                    break;
+                }
+                descriptor.requiredServices.append(service);
+            }
+        }
+
+        if (!factory || descriptor.id.isEmpty() || descriptor.name.isEmpty()
+            || descriptor.version.isEmpty() || !apiVersion.isDouble()
+            || apiVersion.toInt(-1) != 2 || !servicesValid) {
             error = QStringLiteral(
-                        "Plugin '%1' is missing the ParaFlow step interface or metadata id.")
+                        "Plugin '%1' has an incompatible step interface or invalid metadata.")
                         .arg(file.fileName());
             return failLoad(loader);
         }
-        if (m_factories.contains(id)) {
-            error = QStringLiteral("Duplicate plugin id '%1'.").arg(id);
+        if (m_factories.contains(descriptor.id)) {
+            error = QStringLiteral("Duplicate plugin id '%1'.").arg(descriptor.id);
             return failLoad(loader);
         }
 
-        m_factories.insert(id, factory);
+        m_factories.insert(descriptor.id, factory);
+        m_descriptors.insert(descriptor.id, descriptor);
         m_loaders.append(loader);
     }
 
@@ -98,7 +120,9 @@ bool PluginRegistry::load(QString &error)
     return true;
 }
 
-WorkflowStep *PluginRegistry::createStep(const QString &pluginId, QString &error)
+WorkflowStep *PluginRegistry::createStep(const QString &pluginId,
+                                         const WorkflowStepContext &context,
+                                         QString &error)
 {
     if (QThread::currentThread() != thread()) {
         error = QStringLiteral("Plugin factories must be called on the registry thread.");
@@ -110,8 +134,16 @@ WorkflowStep *PluginRegistry::createStep(const QString &pluginId, QString &error
         error = QStringLiteral("Unknown workflow plugin '%1'.").arg(pluginId);
         return nullptr;
     }
+    const WorkflowPluginDescriptor descriptor = m_descriptors.value(pluginId);
+    for (const QString &service : descriptor.requiredServices) {
+        if (!context.hasService(service)) {
+            error = QStringLiteral("Plugin '%1' requires unavailable service '%2'.")
+                        .arg(pluginId, service);
+            return nullptr;
+        }
+    }
 
-    WorkflowStep *step = factory->createStep();
+    WorkflowStep *step = factory->createStep(context);
     if (!step) {
         error = QStringLiteral("Plugin '%1' failed to create a step.").arg(pluginId);
         return nullptr;
@@ -131,6 +163,17 @@ WorkflowStep *PluginRegistry::createStep(const QString &pluginId, QString &error
 QStringList PluginRegistry::pluginIds() const
 {
     return m_factories.keys();
+}
+
+QList<WorkflowPluginDescriptor> PluginRegistry::pluginDescriptors() const
+{
+    QList<WorkflowPluginDescriptor> descriptors = m_descriptors.values();
+    std::sort(descriptors.begin(), descriptors.end(),
+              [](const WorkflowPluginDescriptor &left,
+                 const WorkflowPluginDescriptor &right) {
+                  return left.id < right.id;
+              });
+    return descriptors;
 }
 
 } // namespace ParaFlow

@@ -1,4 +1,8 @@
 {
   "license": "Apache-2.0",
-  "id": "org.paraflow.example.delay"
+  "id": "org.paraflow.example.delay",
+  "name": "Delay",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "services": []
 }

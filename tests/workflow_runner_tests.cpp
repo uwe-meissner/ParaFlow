@@ -2,12 +2,50 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "pluginregistry.h"
+#include "deviceidentificationservice.h"
 #include "workflowdefinition.h"
 #include "workflowrunner.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QTest>
+
+#include <algorithm>
+
+class FakeDeviceIdentificationService final
+    : public ParaFlow::DeviceIdentificationService
+{
+    Q_OBJECT
+
+public:
+    FakeDeviceIdentificationService()
+        : ParaFlow::DeviceIdentificationService(nullptr)
+    {
+    }
+
+    bool returnMismatchedIdentifier = false;
+
+public slots:
+    void identify(const QString &requestId,
+                  const QString &identifierType,
+                  const QString &identifier) override
+    {
+        const QString resultIdentifier = returnMismatchedIdentifier
+            ? identifier + QStringLiteral("-other")
+            : identifier;
+        emit identified(requestId, QJsonObject{
+                                       {QStringLiteral("identifierType"),
+                                        identifierType},
+                                       {QStringLiteral("identifier"),
+                                        resultIdentifier},
+                                       {QStringLiteral("productCode"),
+                                        QStringLiteral("TEST-PRODUCT")}});
+    }
+
+    void cancel(const QString &) override
+    {
+    }
+};
 
 class WorkflowRunnerTests final : public QObject
 {
@@ -94,6 +132,122 @@ private slots:
         runner.cancel();
         QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
         QVERIFY(!succeeded);
+    }
+
+    void identifyDeviceUsesServiceAndPublishesOutput()
+    {
+        auto plugins = makeRegistry();
+        QString error;
+        QVERIFY2(plugins.load(error), qPrintable(error));
+        const auto descriptors = plugins.pluginDescriptors();
+        const auto identifyDescriptor = std::find_if(
+            descriptors.cbegin(), descriptors.cend(),
+            [](const ParaFlow::WorkflowPluginDescriptor &descriptor) {
+                return descriptor.id
+                    == QStringLiteral("org.paraflow.s2-label1.identify-device");
+            });
+        QVERIFY(identifyDescriptor != descriptors.cend());
+        QCOMPARE(identifyDescriptor->name, QStringLiteral("Identify device"));
+        QCOMPARE(identifyDescriptor->version, QStringLiteral("1.0.0"));
+        QCOMPARE(identifyDescriptor->requiredServices,
+                 QStringList{QStringLiteral("device-identification")});
+
+        FakeDeviceIdentificationService service;
+        ParaFlow::WorkflowRunner runner(
+            plugins, ParaFlow::WorkflowStepContext{&service});
+        const auto workflow = definition(R"({
+            "version": 1,
+            "id": "identify-device",
+            "steps": [
+                {
+                    "id": "identify",
+                    "plugin": "org.paraflow.s2-label1.identify-device",
+                    "parameters": {
+                        "identifierType": "PSN",
+                        "identifier": "TEST-123"
+                    }
+                }
+            ]
+        })");
+
+        bool finished = false;
+        bool succeeded = false;
+        QJsonObject output;
+        connect(&runner, &ParaFlow::WorkflowRunner::stepOutput, this,
+                [&output](const QString &, const QJsonObject &data) {
+                    output = data;
+                });
+        connect(&runner, &ParaFlow::WorkflowRunner::finished, this,
+                [&finished, &succeeded](bool success, const QString &) {
+                    finished = true;
+                    succeeded = success;
+                });
+        QVERIFY2(runner.start(workflow, error), qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
+        QVERIFY(succeeded);
+        QCOMPARE(output.value(QStringLiteral("identifier")).toString(),
+                 QStringLiteral("TEST-123"));
+        QCOMPARE(output.value(QStringLiteral("productCode")).toString(),
+                 QStringLiteral("TEST-PRODUCT"));
+    }
+
+    void identifyDeviceRejectsMismatchedServiceResponse()
+    {
+        auto plugins = makeRegistry();
+        FakeDeviceIdentificationService service;
+        service.returnMismatchedIdentifier = true;
+        ParaFlow::WorkflowRunner runner(
+            plugins, ParaFlow::WorkflowStepContext{&service});
+        const auto workflow = definition(R"({
+            "version": 1,
+            "id": "identify-device-invalid-result",
+            "steps": [
+                {
+                    "id": "identify",
+                    "plugin": "org.paraflow.s2-label1.identify-device",
+                    "parameters": {
+                        "identifierType": "PSN",
+                        "identifier": "TEST-123"
+                    }
+                }
+            ]
+        })");
+
+        bool finished = false;
+        bool succeeded = true;
+        connect(&runner, &ParaFlow::WorkflowRunner::finished, this,
+                [&finished, &succeeded](bool success, const QString &) {
+                    finished = true;
+                    succeeded = success;
+                });
+        QString error;
+        QVERIFY2(runner.start(workflow, error), qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
+        QVERIFY(!succeeded);
+    }
+
+    void identifyDeviceRequiresItsService()
+    {
+        auto plugins = makeRegistry();
+        ParaFlow::WorkflowRunner runner(plugins);
+        const auto workflow = definition(R"({
+            "version": 1,
+            "id": "identify-device-no-service",
+            "steps": [
+                {
+                    "id": "identify",
+                    "plugin": "org.paraflow.s2-label1.identify-device",
+                    "parameters": {
+                        "identifierType": "PSN",
+                        "identifier": "TEST-123"
+                    }
+                }
+            ]
+        })");
+
+        QString error;
+        QVERIFY(!runner.start(workflow, error));
+        QVERIFY(error.contains(QStringLiteral("device-identification")));
     }
 };
 

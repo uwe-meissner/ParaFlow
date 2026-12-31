@@ -12,6 +12,22 @@
 
 namespace ParaFlow {
 
+class DeviceIdentificationService;
+
+inline constexpr char DeviceIdentificationServiceId[] =
+    "device-identification";
+
+struct WorkflowStepContext
+{
+    DeviceIdentificationService *deviceIdentificationService = nullptr;
+
+    bool hasService(const QString &serviceId) const
+    {
+        return serviceId == QString::fromLatin1(DeviceIdentificationServiceId)
+            && deviceIdentificationService;
+    }
+};
+
 class PARAFLOW_CORE_EXPORT WorkflowStep : public QObject
 {
     Q_OBJECT
@@ -28,6 +44,7 @@ public slots:
 
 signals:
     void progress(const QString &message);
+    void outputAvailable(const QJsonObject &output);
     void completed(bool success, const QString &message);
 };
 
@@ -35,10 +52,10 @@ class PARAFLOW_CORE_EXPORT WorkflowStepPlugin
 {
 public:
     virtual ~WorkflowStepPlugin() = default;
-    virtual WorkflowStep *createStep() = 0;
+    virtual WorkflowStep *createStep(const WorkflowStepContext &context) = 0;
 };
 
 } // namespace ParaFlow
 
-#define ParaFlowStepPlugin_iid "org.paraflow.WorkflowStepPlugin/1.0"
+#define ParaFlowStepPlugin_iid "org.paraflow.WorkflowStepPlugin/2.0"
 Q_DECLARE_INTERFACE(ParaFlow::WorkflowStepPlugin, ParaFlowStepPlugin_iid)

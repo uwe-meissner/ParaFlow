@@ -19,8 +19,10 @@ ctest --preset windows-mingw-debug
 ```
 
 Use the MinGW compiler shipped with the matching Qt kit. The legacy application
-is being migrated in vertical slices; the current target does not yet include
-the old production flows, device integrations, printer support, or MES plugins.
+is being migrated in vertical slices; The first production-oriented plugin slice is the `s2_label1` device-identification
+step. It uses an injected asynchronous service contract; the legacy MES and
+offline adapters, station policies, variant testing, and reprint/rework behavior
+are still to be migrated.
 
 ## Workflow format
 
@@ -29,6 +31,16 @@ headers). Each step references a stable
 plugin identifier, optional parameters, and success/failure destinations. Empty
 destinations advance to the next listed step, or end the run when no step follows.
 The reserved destinations `complete` and `failed` end the workflow.
+
+## Step plugins
+
+Plugins export the `org.paraflow.WorkflowStepPlugin/2.0` interface and declare
+their stable id, display name, version, API version, and required services in
+Qt plugin metadata. The registry validates this metadata and exposes descriptors
+for UI/catalog use. Steps receive a typed execution context, run asynchronously,
+and may publish a JSON output object through the runner. The device-identification
+service is asynchronous and cancelable; its production MES implementation will
+be migrated separately from the step.
 
 ## Licensing
 

@@ -22,6 +22,7 @@ add_library(paraflow_core SHARED
     src/core/core_export.h
     src/core/workflowdefinition.cpp
     src/core/workflowdefinition.h
+    src/core/deviceidentificationservice.h
     src/core/workflowrunner.cpp
     src/core/workflowrunner.h
     src/core/workflowstep.h
@@ -38,6 +39,7 @@ add_executable(ParaFlow WIN32
 target_link_libraries(ParaFlow PRIVATE paraflow_core Qt6::Widgets)
 
 add_subdirectory(plugins/example)
+add_subdirectory(plugins/identify_device)
 
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/examples")
 configure_file(
@@ -60,6 +62,7 @@ if(BUILD_TESTING)
     )
     target_link_libraries(workflow_runner_tests PRIVATE paraflow_core Qt6::Test)
     add_dependencies(workflow_runner_tests paraflow_example_step)
+    add_dependencies(workflow_runner_tests paraflow_identify_device_step)
     add_test(NAME workflow_runner_tests COMMAND workflow_runner_tests)
     set_tests_properties(workflow_runner_tests PROPERTIES TIMEOUT 20)
 endif()

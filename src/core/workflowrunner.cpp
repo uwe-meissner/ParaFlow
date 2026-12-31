@@ -6,6 +6,7 @@
 #include "pluginregistry.h"
 
 #include <QMetaObject>
+#include <QJsonObject>
 #include <QThread>
 #include <QtAlgorithms>
 
@@ -39,6 +40,10 @@ public slots:
                     [this, id = it.key()](const QString &message) {
                         emit stepProgress(id, message);
                     });
+            connect(step, &WorkflowStep::outputAvailable, this,
+                    [this, id = it.key()](const QJsonObject &output) {
+                        emit stepOutput(id, output);
+                    });
             connect(step, &WorkflowStep::completed, this,
                     [this, id = it.key()](bool success, const QString &message) {
                         onStepCompleted(id, success, message);
@@ -64,6 +69,7 @@ public slots:
 signals:
     void stepStarted(const QString &stepId);
     void stepProgress(const QString &stepId, const QString &message);
+    void stepOutput(const QString &stepId, const QJsonObject &output);
     void finished(bool success, const QString &message);
 
 private:
@@ -144,15 +150,20 @@ private:
     bool m_finished = false;
 };
 
-WorkflowRunner::WorkflowRunner(PluginRegistry &plugins, QObject *parent)
+WorkflowRunner::WorkflowRunner(PluginRegistry &plugins,
+                               WorkflowStepContext context,
+                               QObject *parent)
     : QObject(parent),
       m_plugins(plugins),
+      m_context(context),
       m_worker(new WorkflowWorker)
 {
     connect(m_worker, &WorkflowWorker::stepStarted,
             this, &WorkflowRunner::stepStarted, Qt::QueuedConnection);
     connect(m_worker, &WorkflowWorker::stepProgress,
             this, &WorkflowRunner::progress, Qt::QueuedConnection);
+    connect(m_worker, &WorkflowWorker::stepOutput,
+            this, &WorkflowRunner::stepOutput, Qt::QueuedConnection);
     connect(m_worker, &WorkflowWorker::finished,
             this, [this](bool success, const QString &message) {
                 m_finished = true;
@@ -198,7 +209,9 @@ bool WorkflowRunner::start(const WorkflowDefinition &definition, QString &error)
     QHash<QString, WorkflowStep *> steps;
     QList<WorkflowStep *> createdSteps;
     for (const WorkflowStepDefinition &definitionStep : definition.steps) {
-        WorkflowStep *step = m_plugins.createStep(definitionStep.pluginId, error);
+        WorkflowStep *step = m_plugins.createStep(definitionStep.pluginId,
+                                                  m_context,
+                                                  error);
         if (!step) {
             qDeleteAll(createdSteps);
             return false;

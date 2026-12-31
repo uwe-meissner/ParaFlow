@@ -14,5 +14,6 @@ class ExamplePlugin final : public QObject, public ParaFlow::WorkflowStepPlugin
     Q_INTERFACES(ParaFlow::WorkflowStepPlugin)
 
 public:
-    ParaFlow::WorkflowStep *createStep() override;
+    ParaFlow::WorkflowStep *createStep(
+        const ParaFlow::WorkflowStepContext &context) override;
 };

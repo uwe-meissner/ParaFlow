@@ -1,0 +1,8 @@
+{
+  "license": "Apache-2.0",
+  "id": "org.paraflow.s2-label1.identify-device",
+  "name": "Identify device",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "services": ["device-identification"]
+}
